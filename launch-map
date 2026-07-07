@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manhattan Venue Map</title>
+
+<!-- Leaflet is loaded by the script at the bottom of this file, so load order
+     never matters (this is what fixes "L is not defined" inside embeds). -->
+
+<style>
+  /* ---- Tweak these to resize / recolor the whole widget ---- */
+  .venue-map-wrap { --map-height: 600px; }        /* set embed height here   */
+  :root {
+    --c-uptown:   #0E7490;   /* teal   — Uptown / Central Park */
+    --c-midtown:  #B45309;   /* amber  — Midtown & West Side   */
+    --c-downtown: #15803D;   /* green  — Lower Manhattan       */
+    --gold:  #C79A3A;        /* favorite accent               */
+    --ink:  #1c2321;
+    --muted:#5f6b66;
+    --line: #e7e4dd;
+    --panel:#ffffff;
+  }
+
+  .venue-map-wrap * { box-sizing: border-box; }
+  .venue-map-wrap {
+    position: relative;
+    width: 100%;
+    height: var(--map-height);
+    min-height: 360px;
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 1px 3px rgba(20,25,23,.08), 0 8px 30px rgba(20,25,23,.10);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: var(--ink);
+    background: #eef0ee;
+  }
+  .venue-map-wrap #map { position: absolute; inset: 0; z-index: 1; }
+
+  /* ---- Floating panel: title, legend, venue list ---- */
+  .vm-panel {
+    position: absolute; top: 14px; left: 14px; z-index: 500;
+    width: 300px; max-width: calc(100% - 28px);
+    max-height: calc(100% - 28px);
+    display: flex; flex-direction: column;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    box-shadow: 0 6px 24px rgba(20,25,23,.14);
+    overflow: hidden;
+  }
+  .vm-head { padding: 14px 16px 12px; border-bottom: 1px solid var(--line); }
+  .vm-eyebrow {
+    font-size: 11px; font-weight: 700; letter-spacing: .14em;
+    text-transform: uppercase; color: var(--muted); margin: 0 0 3px;
+  }
+  .vm-title { font-size: 17px; font-weight: 700; letter-spacing: -.01em; margin: 0; line-height: 1.15; }
+  .vm-sub { font-size: 12.5px; color: var(--muted); margin: 4px 0 0; }
+
+  .vm-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 11px 16px; border-bottom: 1px solid var(--line); }
+  .vm-legend span { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink); }
+  .vm-dot { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto; }
+
+  .vm-list { list-style: none; margin: 0; padding: 6px; overflow-y: auto; }
+  .vm-item {
+    display: flex; gap: 10px; align-items: flex-start;
+    width: 100%; text-align: left; cursor: pointer;
+    background: none; border: 0; border-radius: 8px;
+    padding: 8px 9px; font: inherit; color: inherit;
+  }
+  .vm-item:hover, .vm-item:focus-visible { background: #f4f2ec; outline: none; }
+  .vm-item:focus-visible { box-shadow: inset 0 0 0 2px var(--c-uptown); }
+  .vm-item.is-fav { background: rgba(199,154,58,.09); }
+  .vm-item.is-fav:hover { background: rgba(199,154,58,.16); }
+  .vm-num {
+    flex: 0 0 auto; width: 22px; height: 22px; border-radius: 50%;
+    color: #fff; font-size: 12px; font-weight: 700;
+    display: grid; place-items: center; margin-top: 1px;
+  }
+  .vm-body { flex: 1; min-width: 0; }
+  .vm-name { display: block; font-size: 13px; font-weight: 600; line-height: 1.25; }
+  .vm-note { display: block; font-size: 11.5px; color: var(--muted); line-height: 1.3; margin-top: 2px; }
+  .vm-fav-tag {
+    display: inline-block; margin-top: 4px;
+    font-size: 10px; font-weight: 700; letter-spacing: .07em;
+    text-transform: uppercase; color: var(--gold);
+  }
+
+  /* ---- Custom numbered markers ---- */
+  .vm-pin {
+    position: relative;
+    width: 30px; height: 30px; border-radius: 50%;
+    color: #fff; font-weight: 700; font-size: 13px;
+    display: grid; place-items: center;
+    border: 2.5px solid #fff;
+    box-shadow: 0 2px 6px rgba(20,25,23,.35);
+    transition: transform .12s ease;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  .leaflet-marker-icon:hover .vm-pin { transform: scale(1.15); }
+  .pin-uptown   { background: var(--c-uptown); }
+  .pin-midtown  { background: var(--c-midtown); }
+  .pin-downtown { background: var(--c-downtown); }
+
+  /* favorite pins: faint gold ring + small star badge */
+  .vm-pin.is-fav { box-shadow: 0 0 0 2px rgba(199,154,58,.6), 0 2px 6px rgba(20,25,23,.35); }
+  .vm-pin.is-fav::after {
+    content: "\2605";
+    position: absolute; top: -7px; right: -7px;
+    width: 15px; height: 15px; border-radius: 50%;
+    background: var(--gold); color: #fff; font-size: 8.5px;
+    display: grid; place-items: center; border: 2px solid #fff;
+    box-shadow: 0 1px 2px rgba(20,25,23,.3);
+  }
+
+  /* ---- Popups ---- */
+  .leaflet-popup-content-wrapper { border-radius: 10px; }
+  .leaflet-popup-content { margin: 12px 14px; font-family: inherit; }
+  .vm-pop-img {
+    width: 100%; height: 132px; object-fit: cover;
+    border-radius: 8px; margin-bottom: 9px; display: block; background: #e9ece9;
+  }
+  .vm-pop-name { font-size: 13.5px; font-weight: 700; margin-bottom: 2px; }
+  .vm-pop-addr { font-size: 12px; color: var(--muted); }
+  .vm-pop-fav {
+    display: inline-block; margin-top: 6px;
+    font-size: 10px; font-weight: 700; letter-spacing: .07em;
+    text-transform: uppercase; color: var(--gold);
+  }
+  .vm-pop-label {
+    display: block; margin-top: 9px; margin-bottom: 1px;
+    font-size: 10px; font-weight: 700; letter-spacing: .08em;
+    text-transform: uppercase; color: var(--muted);
+  }
+  .vm-pop-val { font-size: 12px; color: var(--ink); line-height: 1.4; }
+  .vm-pop-cost { font-weight: 600; }
+
+  @media (max-width: 560px) {
+    .vm-panel { width: 244px; }
+    .vm-list { max-height: 38vh; }
+  }
+  @media (prefers-reduced-motion: reduce) { .vm-pin { transition: none; } }
+</style>
+</head>
+<body style="margin:0;">
+
+<div class="venue-map-wrap">
+  <div class="vm-panel">
+    <div class="vm-head">
+      <p class="vm-eyebrow">Venue Shortlist</p>
+      <!-- Rename the map here -->
+      <h1 class="vm-title">Manhattan Locations</h1>
+      <p class="vm-sub">9 sites, north&nbsp;to&nbsp;south. Tap a marker or list item.</p>
+    </div>
+    <div class="vm-legend">
+      <span><i class="vm-dot" style="background:var(--c-uptown)"></i>Uptown</span>
+      <span><i class="vm-dot" style="background:var(--c-midtown)"></i>Midtown &amp; West</span>
+      <span><i class="vm-dot" style="background:var(--c-downtown)"></i>Lower Manhattan</span>
+    </div>
+    <ul class="vm-list" id="vm-list"></ul>
+  </div>
+  <div id="map"></div>
+</div>
+
+<script>
+(function () {
+  // ---- Dependency bootstrap ----------------------------------------------
+  // Load Leaflet ourselves and only build the map once it's ready. Makes the
+  // widget embed-proof (no dependence on a separate <script> having run first).
+  var CSS = [
+    "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",
+    "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"
+  ];
+  var JS = [
+    "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js",
+    "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"
+  ];
+
+  function addCss(href){ var l=document.createElement("link"); l.rel="stylesheet"; l.href=href; document.head.appendChild(l); }
+  function loadJs(list, cb){
+    var i=0;
+    (function next(){
+      if(i>=list.length){ cb(new Error("Leaflet failed to load")); return; }
+      var s=document.createElement("script");
+      s.src=list[i++]; s.async=false;
+      s.onload=function(){ cb(null); };
+      s.onerror=next;
+      document.head.appendChild(s);
+    })();
+  }
+  function showError(){
+    var el=document.getElementById("map");
+    if(el) el.innerHTML=
+      '<div style="position:absolute;inset:0;display:grid;place-items:center;padding:24px;'+
+      'text-align:center;font:14px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;color:#5f6b66;">'+
+      'The map library couldn\u2019t load. If a strict content-security policy or ad-blocker is in '+
+      'play, allow <b>unpkg.com</b> or <b>cdnjs.cloudflare.com</b>.</div>';
+  }
+
+  function start(){
+    if(window.L){ init(); return; }
+    CSS.forEach(addCss);
+    loadJs(JS, function(err){ err ? showError() : init(); });
+  }
+
+  // ---- Map ----------------------------------------------------------------
+  function init(){
+    // Each venue: n, name, cluster, favorite, coords, address,
+    //   note (geography), cost (approx.), notes (event detail), img.
+    // Swap the img URLs for your own/licensed photos anytime.
+    var VENUES = [
+      { n:1, name:"American Museum of Natural History", cluster:"uptown", favorite:false,
+        lat:40.7813241, lng:-73.9739882, addr:"200 Central Park West, 10024",
+        note:"Upper West Side \u00B7 Central Park West at 79th St \u2014 northernmost point.",
+        cost:"~$140k+ \u2014 AV & lighting still TBD",
+        notes:"Gilder Center (gala) + Mignone Halls of Gems & Minerals (dinner). Covers $65k museum admission, $25k special admission, ~$40k catering, ~$9.5k alcohol ($95/pp). AV and d\u00E9cor/lighting to be quoted.",
+        img:"https://lh3.googleusercontent.com/place-photos/AJRVUZP2tvqaFZ_-Wb1OpBloHpo7gYSi9PCtOelT1gIYlNGkjUtTnNsDyTrWaWFtWbDUN8eYYHBgLHsE_DoP8T16D37k90VNf04lFsMppk5xRPL9Aw9WjYKW2oN2QVrhqMHQ5Fx2u0z6AM1pVRJaYIQ=s4800-w800-h600" },
+
+      { n:2, name:"Jazz at Lincoln Center", cluster:"uptown", favorite:false,
+        lat:40.7686693, lng:-73.9828166, addr:"10 Columbus Circle, 10023",
+        note:"Columbus Circle \u00B7 SW corner of Central Park, ~1 mi south of AMNH.",
+        cost:"TBD",
+        notes:"Pricing to be determined.",
+        img:"https://lh3.googleusercontent.com/place-photos/AJRVUZPDx9L4dk58wsEkPaiRfsW0FgGIc-frjH7RI6RMRTOMFd-QLe-jU3yLq92hrEob-DU3iEwKHblia3p5EU5v1xrnZEJ-O5GIrRSjBFQm3dkywVZHMB5ccdFJg2Ee3cC_m93_mm95uUiR2om8eg=s4800-w800-h600" },
+
+      { n:3, name:"Intrepid Museum", cluster:"midtown", favorite:false,
+        lat:40.7648801, lng:-74.0008306, addr:"Pier 86, W 46th St, 10036",
+        note:"Hell's Kitchen waterfront \u00B7 the far-west outlier on the Hudson.",
+        cost:"$18k\u2013$30k \u2014 venue only",
+        notes:"Venue rental only; catering, AV, and furnishings all additional.",
+        img:"https://lh3.googleusercontent.com/place-photos/AJRVUZNkU6TcrE5KAg8MZl9nji-ERHd1iLOZyr7meSMbKEgvEalD7MgeJxiu7lMiVhIzdNKoDQj9mBZzGx3VFrnWmXoL4zD_ClHtN-cQNvA7vl66LXlYKQlYjEl-kKqN7_J0b2jj40jNVjWU1hYr06g=s4800-w800-h600" },
+
+      { n:4, name:"Gotham Hall", cluster:"midtown", favorite:false,
+        lat:40.7516243, lng:-73.987325, addr:"1356 Broadway at 36th St, 10018",
+        note:"Herald Square \u00B7 central midtown, near Penn & Grand Central.",
+        cost:"~$95k \u2014 4-hr cocktail reception",
+        notes:"Includes venue, food, equipment, and alcohol. AV and lighting not included; official proposal pending.",
+        img:"https://lh3.googleusercontent.com/place-photos/AJRVUZM9uArA_eFbxPrub6aHluVXuw5saBSWHm-i0lQ-sRmZtM7Nz4XhpCSyAOpY7KATZJax4A6dF5FT-wEReMvizDytwWkhvT82eLGhwJ0fDf6eZr4B3iXw7D_afhcExDt05SA46VHF6iBdFTqn2g=s4800-w800-h600" },
+
+      { n:5, name:"The Ned NoMad", cluster:"midtown", favorite:true,
+        lat:40.7449989, lng:-73.9885983, addr:"1170 Broadway, 10001",
+        note:"NoMad \u00B7 Broadway at 28th, 8 blocks south of Gotham Hall.",
+        cost:"$40k minimum \u2014 details TBD",
+        notes:"Space/F&B minimum quoted; full proposal still to come.",
+        img:"https://lh3.googleusercontent.com/place-photos/AJRVUZPSCtuKogSh52_tTrHmMTgt_KHROhnUSFQKY9wnQgpj74vTOU2lfIZBCwV48Ivt_AbZ6aRay7JKZZfRhywnhgxN2V5nFy0aR7HdkCXtBVTDu6wHV2jo43vCyHu1-ReIfDs0zkrnpEMsVfUfnnbhgYS-fw=s4800-w800-h600" },
+
+      { n:6, name:"Soho House \u2014 Vinyl Club", cluster:"midtown", favorite:false,
+        lat:40.7406374, lng:-74.0059231, addr:"29\u201335 Ninth Ave, 10014",
+        note:"Meatpacking District \u00B7 9th Ave at 13th/14th, near the High Line.",
+        cost:"From ~$13k before fees \u2014 $2.5k hire + $10k F&B min",
+        notes:"AV \u00E0 la carte: projector $250, mic $200, DJ gear $500, on-site tech $400\u2013$1,200 (background music free). Add 6% admin, 20% service, 8.875% tax.",
+        img:"https://lh3.googleusercontent.com/place-photos/AJRVUZMZJmQFMA6ddYyrVhewOGpeJAUVOaWf7CsW8Az4RXRvmc7v3Uhvq6AxD84TS2ddNY6g8v-k7bbVQGiY2Z6ba_sVtgMq6SeAMAKXEhWCxATxniv-xXwYnWBU5waPNp3Y99X-owV8ZKkWTdvsNjmFshLL3A=s4800-w800-h600" },
+
+      { n:7, name:"75 Varick Rooftop", cluster:"downtown", favorite:true,
+        lat:40.7234536, lng:-74.0064248, addr:"75 Varick St, 10013",
+        note:"Hudson Square \u00B7 start of the downtown cluster.",
+        cost:"$35k all-in for 100 \u2014 AV separate",
+        notes:"Best value / near plug-and-play: venue, food, premium open bar, staff, furniture, linens, glass/china/silver, coat check. Weather backup indoors or a $30k tent. No admin fee; sales tax included (CXL is exempt).",
+        img:"https://lh3.googleusercontent.com/place-photos/AJRVUZNbatxxLGh_9VHG56io-ux_v0AAcX7DUmLsZkJW_1Q4FG0F5oMOgx5avhiGthwtxqqdNnaC5z4N8a-CMIWKnfvnhe7FHTbIsKKSfv5mTFQ4OUioW8a0mGi7apZqZINvwUuhtfPbfJAmMj0zcQ=s4800-w800-h600" },
+
+      { n:8, name:"Soho House \u2014 Ludlow Club", cluster:"downtown", favorite:true,
+        lat:40.7205409, lng:-73.9883859, addr:"139 Ludlow St, 10002",
+        note:"Lower East Side \u00B7 the easternmost venue on the list.",
+        cost:"From ~$17k for 100 before fees \u2014 buyout ~$70k",
+        notes:"Roof Garden ($4k hire) or Velvet ($2.5k hire), each 100 standing + $10k F&B min; or Ground Floor buyout, 300 standing, $12k hire + $40k F&B min. Add 6% admin, 20% service, 8.875% tax; rentals + AV extra.",
+        img:"https://lh3.googleusercontent.com/place-photos/AJRVUZP3aRb9L3BY9B3mNohKst7cFEls3FHJkWIlp9496Cudm5z-duiIosBoWjQFd8h9eCN4a_nUt1J8afrqs5toU8XyWp0rOauCGwq7h9SIpVqLkwNwqheY5qlE2B6mRZ8FU9i743lez4Cckd8mpoE=s4800-w800-h576" },
+
+      { n:9, name:"31 Chambers / Surrogate's Court", cluster:"downtown", favorite:false,
+        lat:40.7134361, lng:-74.0043655, addr:"31 Chambers St, 10007",
+        note:"Civic Center \u00B7 near City Hall, Tribeca border \u2014 southernmost point.",
+        cost:"TBD",
+        notes:"Pricing to be determined.",
+        img:"https://lh3.googleusercontent.com/place-photos/AJRVUZNxSdG_6G2-EmCTYB9VmMUcLTd4owcpSwGF0kXGJDqaSlC1zpVP74bjmrSzQX1sU2q1-p1Sd3q_RpPEppuYof3vpaM-y3AngVtsEYFcZzjNt7pNFB6bSaJ-MPksaDnxdKWTDXmG0hXBGiS7jvk=s4800-w800-h600" }
+    ];
+
+    var reduceMotion = window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    var map = L.map("map", { scrollWheelZoom: true, zoomControl: true });
+
+    L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
+      subdomains: "abcd",
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+    }).addTo(map);
+
+    function popupHtml(v){
+      var img = v.img
+        ? '<img class="vm-pop-img" src="' + v.img + '" alt="' + v.name +
+          '" loading="lazy" onerror="this.remove()">'
+        : '';
+      var fav = v.favorite ? '<span class="vm-pop-fav">\u2605 Team favorite</span>' : '';
+      return img +
+        '<div class="vm-pop-name">' + v.n + ". " + v.name + '</div>' +
+        '<div class="vm-pop-addr">' + v.addr + '</div>' +
+        fav +
+        '<span class="vm-pop-label">Approx. cost</span>' +
+        '<div class="vm-pop-val vm-pop-cost">' + v.cost + '</div>' +
+        '<span class="vm-pop-label">Notes</span>' +
+        '<div class="vm-pop-val">' + v.notes + '</div>';
+    }
+
+    var markers = {};
+    VENUES.forEach(function (v) {
+      var icon = L.divIcon({
+        className: "",
+        html: '<div class="vm-pin pin-' + v.cluster + (v.favorite ? ' is-fav' : '') + '">' + v.n + '</div>',
+        iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -16]
+      });
+      var m = L.marker([v.lat, v.lng], { icon: icon, title: v.name }).addTo(map);
+      m.bindPopup(popupHtml(v), { maxWidth: 288, minWidth: 252 });
+      markers[v.n] = m;
+    });
+
+    map.fitBounds(
+      L.latLngBounds(VENUES.map(function (v) { return [v.lat, v.lng]; })),
+      { padding: [45, 45] }
+    );
+
+    var list = document.getElementById("vm-list");
+    VENUES.forEach(function (v) {
+      var li = document.createElement("li");
+      var btn = document.createElement("button");
+      btn.className = "vm-item" + (v.favorite ? " is-fav" : "");
+      btn.innerHTML =
+        '<span class="vm-num pin-' + v.cluster + '">' + v.n + '</span>' +
+        '<span class="vm-body">' +
+          '<span class="vm-name">' + v.name + '</span>' +
+          '<span class="vm-note">' + v.note + '</span>' +
+          (v.favorite ? '<span class="vm-fav-tag">\u2605 Team favorite</span>' : '') +
+        '</span>';
+      btn.addEventListener("click", function () {
+        if (reduceMotion) map.setView([v.lat, v.lng], 15);
+        else map.flyTo([v.lat, v.lng], 15, { duration: 0.6 });
+        markers[v.n].openPopup();
+      });
+      li.appendChild(btn);
+      list.appendChild(li);
+    });
+  }
+
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", start);
+  else start();
+})();
+</script>
+</body>
+</html>
